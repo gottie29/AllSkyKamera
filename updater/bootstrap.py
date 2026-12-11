@@ -312,6 +312,30 @@ def main():
 
     print("OK: Healthness migration completed")
 
+    try:
+
+        result = subprocess.run(
+            [
+                "/usr/bin/python3",
+                "-m",
+                "scripts.upload_config_json",
+                "--no-jitter"
+            ],
+            cwd=str(ROOT),
+            timeout=180
+        )
+
+        if result.returncode == 0:
+            print("OK: Configuration uploaded")
+        else:
+            print("WARNING: Configuration upload failed")
+
+    except Exception:
+
+        print("WARNING: Configuration upload failed")
+
+
+
     print("OK: Independent updater installed")
     print("Backup:", backup)
 

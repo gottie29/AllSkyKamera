@@ -4,6 +4,7 @@
 import argparse
 import json
 import sys
+import subprocess
 import tempfile
 
 from pathlib import Path
@@ -46,7 +47,42 @@ WRITE_ENABLED = True
 RECOVERY_ENABLED = True
 
 
+def upload_configuration(result):
+
+    if result.get("status") not in (
+        "committed", "rolled_back"
+    ):
+        return result
+
+    try:
+
+        proc = subprocess.run(
+            [
+                "/usr/bin/python3",
+                "-m",
+                "scripts.upload_config_json",
+                "--no-jitter"
+            ],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=180
+        )
+
+        result["configuration_uploaded"] = (
+            proc.returncode == 0
+        )
+
+    except Exception:
+
+        result["configuration_uploaded"] = False
+
+    return result
+
+
 def output(result, code=0):
+
+    result = upload_configuration(result)
 
     print(json.dumps(
         result,

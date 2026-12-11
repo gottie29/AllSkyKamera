@@ -1,6 +1,13 @@
 Version history
 ----------------
 
+# v2026.12.11_02
+
+- Regenerate and upload camera configuration after bootstrap.
+- Upload the current configuration after successful updates and rollbacks.
+- Configuration upload failures do not revert successful software updates.
+- Corrected the installation-enabled status of the update engine.
+
 # v2026.12.11_01
 
 - Introduced AllSkyKamera Update Engine v0.5.6.

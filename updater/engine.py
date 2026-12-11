@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import subprocess
 import tempfile
 
 from pathlib import Path
@@ -15,6 +16,44 @@ from updater.download import download_release
 from updater.planner import build_plan
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def installation_enabled():
+
+    runtime = (
+        Path.home()
+        / ".local/lib/allskykamera-updater/runtime/update_runtime.py"
+    )
+
+    if not runtime.is_file():
+        return False
+
+    try:
+
+        result = subprocess.run(
+            [
+                "/usr/bin/python3",
+                "-I", "-B",
+                str(runtime),
+                "--status"
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15
+        )
+
+        if result.returncode != 0:
+            return False
+
+        status = json.loads(result.stdout)
+
+        return status.get(
+            "installation_enabled"
+        ) is True
+
+    except Exception:
+
+        return False
 
 
 def main():
@@ -85,7 +124,7 @@ def main():
                     "release": release,
                     "plan": plan,
                     "preflight": preflight,
-                    "installation_enabled": False
+                    "installation_enabled": installation_enabled()
                 }
 
                 print(json.dumps(
@@ -126,7 +165,7 @@ def main():
 
         result = {
             "engine_version": __version__,
-            "installation_enabled": False
+            "installation_enabled": installation_enabled()
         }
 
         if args.status:
