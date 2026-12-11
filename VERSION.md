@@ -1,3 +1,9 @@
+# v2026.12.11_05
+
+- Validation release for SetupUI live update progress.
+- No functional changes.
+- Update Engine remains at v0.5.8.
+
 # v2026.12.11_04
 
 - Update Engine v0.5.8.
