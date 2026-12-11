@@ -9,6 +9,13 @@ from auth_service import get_cron_settings
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PYTHON_BIN = "/usr/bin/python3"
 
+import sys
+
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from askutils.utils.cron_runtime import module_command
+
 BLOCK_BEGIN = "# BEGIN ALLSKY BASE AUTOCRON"
 BLOCK_END = "# END ALLSKY BASE AUTOCRON"
 
@@ -91,7 +98,7 @@ def _build_base_jobs(config_data: Dict[str, Any]) -> List[Dict[str, str]]:
     ]
 
     for job in jobs:
-        job["command"] = f"cd {PROJECT_ROOT} && {PYTHON_BIN} -m {job['module']}"
+        job["command"] = module_command(PROJECT_ROOT, job["module"])
 
     return jobs
 
@@ -355,7 +362,7 @@ def build_sensor_jobs(config_data: Dict[str, Any]) -> List[Dict[str, str]]:
                 "comment": comment,
                 "schedule": schedule,
                 "module": module,
-                "command": f"cd {PROJECT_ROOT} && {PYTHON_BIN} -m {module}",
+                "command": module_command(PROJECT_ROOT, module),
             })
 
     add_job(
@@ -610,7 +617,7 @@ def build_option_jobs(config_data: Dict[str, Any]) -> List[Dict[str, str]]:
                 "comment": comment,
                 "schedule": schedule,
                 "module": module,
-                "command": f"cd {PROJECT_ROOT} && {PYTHON_BIN} -m {module}",
+                "command": module_command(PROJECT_ROOT, module),
             })
 
     add_job(

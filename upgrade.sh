@@ -1,33 +1,27 @@
 #!/usr/bin/env bash
-# Datei: check_remote_version.sh
-# Vergleicht lokale version-Datei mit der im GitHub-Repo
+# AllSkyKamera Update Engine v0.5.6
 
-PROJECT_DIR="$HOME/AllSkyKamera"
-VERSION_FILE="$PROJECT_DIR/version"
-REMOTE_URL="https://raw.githubusercontent.com/gottie29/AllSkyKamera/main/version"
+set -euo pipefail
 
-# Lokale Version
-if [ -f "$VERSION_FILE" ]; then
-    LOCAL_VER=$(head -n1 "$VERSION_FILE" | tr -d ' \t\r\n')
-else
-    echo "❌ Keine lokale Versionsdatei gefunden!"
-    exit 1
-fi
+ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
 
-# Remote-Version von GitHub laden
-REMOTE_VER=$(curl -fsSL "$REMOTE_URL" | head -n1 | tr -d ' \t\r\n')
+RUNTIME="$HOME/.local/lib/allskykamera-updater/runtime/update_runtime.py"
 
-if [ -z "$REMOTE_VER" ]; then
-    echo "❌ Konnte Remote-Version nicht abrufen!"
-    exit 1
-fi
+case "${1:-}" in
+    --apply|--rollback|--recover|--history)
 
-# Vergleich
-echo "Lokale Version : $LOCAL_VER"
-echo "Remote Version : $REMOTE_VER"
+        if [ ! -f "$RUNTIME" ]; then
 
-if [ "$LOCAL_VER" = "$REMOTE_VER" ]; then
-    echo "Versionen sind identisch"
-else
-    echo "Versionen unterscheiden sich!"
-fi
+            echo "Independent update runtime missing." >&2
+
+            exit 2
+        fi
+
+        exec /usr/bin/python3 -I -B \
+            "$RUNTIME" "$@"
+        ;;
+esac
+
+cd "$ROOT"
+
+exec /usr/bin/python3 -m updater.engine "$@"

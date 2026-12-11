@@ -1,6 +1,35 @@
 Version history
 ----------------
 
+# v2026.12.11_01
+
+- Introduced AllSkyKamera Update Engine v0.5.6.
+- Added controlled library updates from GitHub.
+- Added preflight checks and update planning.
+- Added verified software backups and automatic rollback.
+- Added independent update runtime and recovery.
+- Added local update history.
+- Integrated the update engine into SetupUI.
+- Added process coordination for library cron jobs.
+- Added retry handling for Nightly uploads deferred during maintenance.
+- Added camera Healthness diagnostics and server reporting.
+- Added sensor health monitoring.
+- Added configuration migration for existing installations.
+- Added shared cron command generation for TJ and INDI cameras.
+- Added updater bootstrap for existing and new installations.
+
+## Existing installations
+
+Run once as the camera user:
+
+    cd ~/AllSkyKamera
+    git pull --ff-only
+    python3 -m updater.bootstrap --apply
+
+Future updates can be started from SetupUI or:
+
+    ./upgrade.sh --apply
+
 # v2026.11.02_01
 
 - Increased HTTP connect timeout for TJ-Allsky nightly uploads from 120 to 600 seconds.

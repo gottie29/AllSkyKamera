@@ -4,6 +4,7 @@ import os
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from askutils import config
+from askutils.utils.healthness_state import record_sensor
 from askutils.utils.logger import log, warn, error
 from askutils.utils import influx_writer
 from askutils.sensors import tsl2591
@@ -15,12 +16,20 @@ def main():
         return
 
     if not tsl2591.is_connected():
+        record_sensor(
+            "tsl2591", "error",
+            "sensor_not_connected"
+        )
         error("TSL2591 ist nicht verbunden oder liefert keine Werte.")
         return
 
     try:
         data = tsl2591.read_tsl2591()
     except Exception as e:
+        record_sensor(
+            "tsl2591", "error",
+            "sensor_read_failed"
+        )
         error(f"❌ Fehler beim Auslesen des TSL2591: {e}")
         return
 
@@ -45,6 +54,17 @@ def main():
 
     # Quality flag
     good_read = 1 if data.get("read_note") == "ok" and data.get("ch0", 0) > 0 else 0
+
+    if good_read:
+        record_sensor(
+            "tsl2591", "ok",
+            "sensor_read_healthy"
+        )
+    else:
+        record_sensor(
+            "tsl2591", "warning",
+            "sensor_quality_flag"
+        )
 
     # IMPORTANT: your camera tag is named 'kamera'
     tags = {

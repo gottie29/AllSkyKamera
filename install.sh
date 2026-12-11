@@ -518,6 +518,18 @@ cd "${PROJECT_ROOT}"
 python3 -m scripts.upload_config_json --no-jitter || echo "upload_config_json failed."
 python3 -m scripts.manage_crontabs || echo "manage_crontabs failed."
 
+# Install the independent update runtime.
+if [ "$(id -u)" -ne 0 ]; then
+    if ! python3 -m updater.bootstrap --apply; then
+        echo "WARNING: Update Runtime installation incomplete." >&2
+        echo "Retry as camera user:" >&2
+        echo "python3 -m updater.bootstrap --apply" >&2
+    fi
+else
+    echo "WARNING: Run updater bootstrap as camera user, not root." >&2
+fi
+
+
 # --------------------------------------------------------------------
 # 9. Install and enable SetupUI systemd service
 # --------------------------------------------------------------------

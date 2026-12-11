@@ -57,3 +57,21 @@ try:
     upload_pending_logs()
 except Exception as exc:
     print('log_upload: unerwarteter Fehler: ' + type(exc).__name__, flush=True)
+
+
+
+# Healthness: Nur ausstehende Gesundheitsberichte
+# erneut uebertragen. Keine erneute Gesundheitsmessung.
+try:
+    from askutils.uploader.log_upload_api import (
+        retry_pending_healthness
+    )
+
+    retry_pending_healthness()
+
+except Exception as exc:
+    print(
+        "Healthness Retry:",
+        type(exc).__name__,
+        flush=True
+    )

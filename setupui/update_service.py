@@ -91,59 +91,119 @@ def get_version_status() -> Dict[str, Any]:
 
 
 def run_update() -> Dict[str, Any]:
-    """
-    Führt das Update aus:
-    - git pull im Projektverzeichnis
-    - danach Restart des SetupUI-Service
-    """
+    """Queue an update for the independent local worker."""
+
+    import fcntl
+    import json
+    from pathlib import Path
+
+    state = (
+        Path.home()
+        / ".local/state/allskykamera/updater"
+    )
+
+    runtime = (
+        Path.home()
+        / ".local/lib/allskykamera-updater/runtime/update_runtime.py"
+    )
+
     result = {
         "ok": False,
         "steps": [],
-        "error": "",
+        "error": ""
     }
 
+    if not runtime.is_file() or not state.is_dir():
+
+        result["error"] = "Update Runtime not installed."
+        return result
+
+    if (state / "maintenance.pending").exists():
+
+        result["error"] = "Recovery required."
+        return result
+
+    fd = None
+
     try:
-        cmd = ["git", "-C", PROJECT_ROOT, "pull"]
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=120
+
+        fd = os.open(
+            str(state / "request.lock"),
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+            0o600
         )
 
-        result["steps"].append({
-            "command": " ".join(cmd),
-            "returncode": proc.returncode,
-            "stdout": proc.stdout.strip(),
-            "stderr": proc.stderr.strip(),
-        })
+        try:
 
-        if proc.returncode != 0:
-            result["error"] = "git pull fehlgeschlagen"
+            fcntl.flock(
+                fd,
+                fcntl.LOCK_EX | fcntl.LOCK_NB
+            )
+
+        except BlockingIOError:
+
+            result["error"] = "Update already running."
             return result
 
-        restart_cmd = ["sudo", "systemctl", "restart", SETUPUI_SERVICE_NAME]
-        proc2 = subprocess.run(
-            restart_cmd,
+        request = state / "update.request"
+
+        if request.exists():
+
+            result["error"] = "Update already requested."
+            return result
+
+        check = subprocess.run(
+            [
+                "/usr/bin/python3",
+                "-m", "updater.engine",
+                "--status", "--json"
+            ],
+            cwd=PROJECT_ROOT,
             capture_output=True,
             text=True,
             timeout=30
         )
 
-        result["steps"].append({
-            "command": " ".join(restart_cmd),
-            "returncode": proc2.returncode,
-            "stdout": proc2.stdout.strip(),
-            "stderr": proc2.stderr.strip(),
-        })
+        status = json.loads(check.stdout)
 
-        if proc2.returncode != 0:
-            result["error"] = "Restart des SetupUI-Service fehlgeschlagen"
+        if (
+            check.returncode != 0
+            or not status["preflight"]["preflight_passed"]
+        ):
+
+            result["error"] = (
+                "Update blocked by preflight: "
+                + ", ".join(
+                    status["preflight"]["blockers"]
+                )
+            )
+
             return result
 
+        request_fd = os.open(
+            str(request),
+            os.O_WRONLY | os.O_CREAT
+            | os.O_EXCL | os.O_NOFOLLOW,
+            0o600
+        )
+
+        with os.fdopen(request_fd, "w") as stream:
+
+            stream.write("apply\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
         result["ok"] = True
+
         return result
 
-    except Exception as e:
-        result["error"] = str(e)
+    except Exception as exc:
+
+        result["error"] = type(exc).__name__
+
         return result
+
+    finally:
+
+        if fd is not None:
+            os.close(fd)

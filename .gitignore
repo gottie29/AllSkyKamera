@@ -185,3 +185,13 @@ setupui/data/config_backups/
 *.json
 setupui/data/*
 !setupui/data/.gitkeep
+
+# AllSkyKamera local runtime files
+/logs/
+/log/
+/meteordetect/
+/relay_26.state
+/tests/relay_26.state
+/tests/*.jsonl
+/askutils/uploader/*.py.v1
+/askutils/uploader/*.py.v2

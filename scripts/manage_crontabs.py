@@ -32,14 +32,18 @@ def get_existing_crontab() -> str:
             capture_output=True,
             text=True,
             check=False,
+            timeout=15,
+            env={**os.environ, "LC_ALL": "C"},
         )
     except FileNotFoundError:
-        warn("crontab-Kommando wurde nicht gefunden.")
-        return ""
+        raise RuntimeError("crontab_command_missing")
 
     if result.returncode != 0:
-        # Typischer Fall: "no crontab for <user>"
-        return ""
+
+        if "no crontab for" in result.stderr.lower():
+            return ""
+
+        raise RuntimeError("crontab_read_failed")
 
     return result.stdout
 
@@ -51,7 +55,11 @@ def write_new_crontab(new_content: str) -> None:
         temp_path = temp.name
 
     try:
-        subprocess.run(["crontab", temp_path], check=False)
+        subprocess.run(
+            ["crontab", temp_path],
+            check=True,
+            timeout=15
+        )
     finally:
         try:
             os.unlink(temp_path)
@@ -60,63 +68,43 @@ def write_new_crontab(new_content: str) -> None:
 
 
 def update_crontab() -> None:
-    """Crontab anhand von config.CRONTABS aktualisieren."""
-    existing_lines = get_existing_crontab().splitlines()
-    filtered: list[str] = []
 
-    # Alle Kommandos, die wir verwalten (aus config.CRONTABS)
-    managed_jobs = getattr(config, "CRONTABS", [])
-    managed_commands = {job.get("command", "") for job in managed_jobs if job.get("command")}
+    from pathlib import Path
 
-    # 1) Alte AUTOCRON-Bloecke + Zeilen mit bekannten Kommandos entfernen
-    skip_next = False
-    for line in existing_lines:
-        stripped = line.strip()
+    from askutils.utils.cron_runtime import (
+        reconcile_legacy_jobs
+    )
 
-        # Naechste Zeile nach "# AUTOCRON:" ueberspringen (das ist die eigentliche Cronzeile)
-        if skip_next:
-            skip_next = False
-            continue
+    root = Path(__file__).resolve().parents[1]
 
-        # Kommentare der Form "# AUTOCRON: ..."
-        if stripped.startswith("# AUTOCRON:"):
-            skip_next = True
-            continue
+    original = get_existing_crontab()
 
-        # Falls eine bestehende Cronzeile eines unserer bekannten Kommandos enthaelt,
-        # wird sie entfernt, damit wir sie mit den aktuellen Werten neu hinzufuegen.
-        if any(cmd and cmd in stripped for cmd in managed_commands):
-            continue
+    updated = reconcile_legacy_jobs(
+        original,
+        getattr(config, "CRONTABS", []),
+        root
+    )
 
-        # Alle anderen Zeilen bleiben erhalten (inkl. manueller Jobs, PATH, MAILTO, etc.)
-        filtered.append(line)
+    if updated == original:
 
-    # 2) Aktuelle CRONTABS aus config anhaengen (einheitlich unter AUTOCRON)
-    seen_entries = set()
-    for job in managed_jobs:
-        comment = f"# AUTOCRON: {job.get('comment', 'Job')}"
-        schedule = job.get("schedule", "").strip()
-        command = job.get("command", "").strip()
+        log("Crontab unveraendert.")
+        return
 
-        if not schedule or not command:
-            # Ungueltiger Eintrag – wir loggen nur eine Warnung
-            warn(f"Ungueltiger CRONTABS-Eintrag in config ignoriert: {job!r}")
-            continue
+    if get_existing_crontab() != original:
 
-        entry = f"{schedule} {command}"
+        raise RuntimeError(
+            "crontab_changed_concurrently"
+        )
 
-        # Doppelte Eintraege vermeiden
-        if entry in seen_entries:
-            continue
-        seen_entries.add(entry)
+    write_new_crontab(updated)
 
-        filtered.append(comment)
-        filtered.append(entry)
+    if get_existing_crontab() != updated:
 
-    # 3) Neue Crontab schreiben
-    new_crontab = "\n".join(filtered).rstrip() + "\n"
-    write_new_crontab(new_crontab)
-    log("Crontab wurde aktualisiert.")
+        raise RuntimeError(
+            "crontab_verification_failed"
+        )
+
+    log("Fehlende Cronjobs ergaenzt.")
 
 
 if __name__ == "__main__":

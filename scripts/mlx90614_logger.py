@@ -6,6 +6,7 @@ import math
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from askutils import config
+from askutils.utils.healthness_state import record_sensor
 from askutils.utils.logger import log, warn, error
 from askutils.utils import influx_writer
 from askutils.sensors import mlx90614
@@ -106,17 +107,42 @@ def main():
         return
 
     if not mlx90614.is_connected():
+        record_sensor(
+            "mlx90614", "error",
+            "sensor_not_connected"
+        )
         error("MLX90614 ist nicht verbunden oder liefert keine plausiblen Werte.")
         return
 
     try:
         data = mlx90614.read_mlx90614()
     except Exception as e:
+        record_sensor(
+            "mlx90614", "error",
+            "sensor_read_failed"
+        )
         error(f"Fehler beim Auslesen des MLX90614: {e}")
         return
 
     ambient = data["ambient"]
     obj = data["object"]
+
+    try:
+        valid = (
+            math.isfinite(float(ambient))
+            and math.isfinite(float(obj))
+            and -40 <= float(ambient) <= 125
+            and -70 <= float(obj) <= 380
+        )
+    except (TypeError, ValueError):
+        valid = False
+
+    record_sensor(
+        "mlx90614",
+        "ok" if valid else "warning",
+        "sensor_read_healthy"
+        if valid else "sensor_value_implausible"
+    )
 
     # --------------------------------------------------------
     # CloudWatcher-Koeffizienten aus config.py lesen
