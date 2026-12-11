@@ -1,3 +1,12 @@
+# v2026.12.11_03
+
+- Update Engine v0.5.7.
+- Automatically refresh the independent updater after a committed update.
+- Validate the new runtime before atomic activation.
+- Preserve the previous runtime as a backup.
+- Retain the working updater during library rollback.
+- Upload camera configuration after update completion.
+
 Version history
 ----------------
 

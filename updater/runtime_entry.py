@@ -6,6 +6,10 @@ import json
 import sys
 import subprocess
 import tempfile
+import ctypes
+import os
+import shutil
+import hashlib
 
 from pathlib import Path
 
@@ -31,7 +35,7 @@ from updater.production import (
 
 from updater.system_adapter import SystemAdapter
 
-VERSION = "0.5.6"
+VERSION = "0.5.7"
 
 ROOT = Path.home() / "AllSkyKamera"
 
@@ -45,6 +49,272 @@ STATE = (
 
 WRITE_ENABLED = True
 RECOVERY_ENABLED = True
+
+
+def directory_digest(directory):
+
+    directory = Path(directory)
+    digest = hashlib.sha256()
+
+    for path in sorted(directory.rglob("*")):
+
+        if "__pycache__" in path.parts:
+            continue
+
+        if path.suffix == ".pyc":
+            continue
+
+        if path.is_symlink():
+            raise RuntimeError("runtime_symlink")
+
+        if path.is_file():
+
+            digest.update(
+                str(path.relative_to(directory)).encode()
+                + b"\\0"
+            )
+
+            digest.update(
+                hashlib.sha256(path.read_bytes()).digest()
+            )
+
+    return digest.hexdigest()
+
+
+def exchange_directories(first, second):
+
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    rename = libc.renameat2
+
+    rename.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint
+    ]
+
+    rename.restype = ctypes.c_int
+
+    if rename(
+        -100, os.fsencode(first),
+        -100, os.fsencode(second),
+        2
+    ) != 0:
+
+        number = ctypes.get_errno()
+
+        raise OSError(number, os.strerror(number))
+
+
+def refresh_runtime(root, external):
+
+    from updater.coordination import sync_directory
+
+    root = Path(root)
+    external = Path(external)
+
+    runtime = external / "runtime"
+
+    if not runtime.is_dir() or runtime.is_symlink():
+        raise RuntimeError("invalid_runtime")
+
+    staged = Path(tempfile.mkdtemp(
+        prefix=".runtime-refresh-",
+        dir=str(external)
+    ))
+
+    exchanged = False
+
+    try:
+
+        shutil.copytree(
+            root / "updater",
+            staged / "updater",
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "*.pyc"
+            )
+        )
+
+        migration = staged / "askutils/utils"
+        migration.mkdir(parents=True)
+
+        for name in ("migration.py", "cron_runtime.py"):
+
+            shutil.copy2(
+                root / "askutils/utils" / name,
+                migration / name
+            )
+
+        shutil.copy2(
+            root / "updater/runtime_entry.py",
+            staged / "update_runtime.py"
+        )
+
+        shutil.copy2(
+            root / "updater/update_worker.py",
+            staged / "update_worker.py"
+        )
+
+        for path in staged.rglob("*.py"):
+
+            compile(
+                path.read_bytes(),
+                str(path),
+                "exec"
+            )
+
+        if directory_digest(staged) == directory_digest(runtime):
+            return "already_current"
+
+        check = subprocess.run(
+            [
+                "/usr/bin/python3",
+                "-I", "-B",
+                str(staged / "update_runtime.py"),
+                "--status"
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True
+        )
+
+        status = json.loads(check.stdout)
+
+        if not status.get("installation_enabled"):
+            raise RuntimeError("new_runtime_disabled")
+
+        if not status.get("recovery_enabled"):
+            raise RuntimeError("new_recovery_disabled")
+
+        for folder, dirs, files in os.walk(
+            staged, topdown=False
+        ):
+
+            for name in files:
+
+                with open(Path(folder) / name, "rb") as stream:
+                    os.fsync(stream.fileno())
+
+            sync_directory(folder)
+
+        # The old runtime stays available at the staged path
+        # after the atomic exchange.
+
+        exchange_directories(runtime, staged)
+
+        exchanged = True
+
+        sync_directory(external)
+
+        return "updated"
+
+    finally:
+
+        if not exchanged and staged.exists():
+            shutil.rmtree(staged)
+
+
+def refresh_after_transaction(result):
+
+    from updater.coordination import (
+        file_lock,
+        private_directory,
+        maintenance_required
+    )
+
+    if result.get("status") not in (
+        "committed", "rolled_back"
+    ):
+        return result
+
+    result["runtime_refresh"] = "failed"
+    result["configuration_uploaded"] = False
+
+    try:
+
+        directory = private_directory(STATE)
+
+        with file_lock(
+            directory / "update-intent.lock",
+            exclusive=True
+        ):
+
+            with file_lock(
+                directory / "process.lock",
+                exclusive=True,
+                timeout=60
+            ):
+
+                if maintenance_required(directory):
+                    raise RuntimeError("maintenance_pending")
+
+                journal = json.loads(
+                    (directory / "transaction.json").read_text()
+                )
+
+                if journal["status"] != result["status"]:
+                    raise RuntimeError("transaction_changed")
+
+                expected = (
+                    journal["target_commit"]
+                    if result["status"] == "committed"
+                    else journal["old_commit"]
+                )
+
+                head = subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=str(ROOT),
+                    text=True
+                ).strip()
+
+                if head != expected:
+                    raise RuntimeError("commit_mismatch")
+
+                subprocess.run(
+                    ["git", "diff", "--quiet"],
+                    cwd=str(ROOT),
+                    check=True
+                )
+
+                subprocess.run(
+                    ["git", "diff", "--cached", "--quiet"],
+                    cwd=str(ROOT),
+                    check=True
+                )
+
+                if result["status"] == "committed":
+
+                    try:
+
+                        result["runtime_refresh"] = refresh_runtime(
+                            ROOT,
+                            Path.home()
+                            / ".local/lib/allskykamera-updater"
+                        )
+
+                    except Exception as exc:
+
+                        result["runtime_refresh_error"] = (
+                            type(exc).__name__
+                        )
+
+                else:
+
+                    # Keep the working updater during a
+                    # library rollback.
+
+                    result["runtime_refresh"] = "retained"
+
+                result = upload_configuration(result)
+
+    except Exception as exc:
+
+        result["runtime_refresh_error"] = type(exc).__name__
+
+    return result
 
 
 def upload_configuration(result):
@@ -82,7 +352,7 @@ def upload_configuration(result):
 
 def output(result, code=0):
 
-    result = upload_configuration(result)
+    result = refresh_after_transaction(result)
 
     print(json.dumps(
         result,
