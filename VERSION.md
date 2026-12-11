@@ -1,3 +1,13 @@
+# v2026.12.11_04
+
+- Update Engine v0.5.8.
+- Live update progress in SetupUI.
+- Prevent duplicate update requests.
+- Automatically reconnect after SetupUI restart.
+- Persist the final update worker result.
+- Display runtime refresh and configuration upload results.
+- German and English update status messages.
+
 # v2026.12.11_03
 
 - Update Engine v0.5.7.

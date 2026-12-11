@@ -35,7 +35,7 @@ from updater.production import (
 
 from updater.system_adapter import SystemAdapter
 
-VERSION = "0.5.7"
+VERSION = "0.5.8"
 
 ROOT = Path.home() / "AllSkyKamera"
 

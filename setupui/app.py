@@ -4,7 +4,11 @@
 import os
 import socket
 from functools import wraps
-from update_service import get_version_status, run_update
+from update_service import (
+    get_version_status,
+    run_update,
+    get_update_progress
+)
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
 from auth_service import get_cron_settings, update_cron_settings
 from sensor_service import build_sensor_overview
@@ -557,6 +561,16 @@ def check_update():
     return redirect(url_for("settings"))
 
 
+@app.route("/update-progress")
+@login_required
+def update_progress_route():
+
+    response = jsonify(get_update_progress())
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
+
+
 @app.route("/run-update", methods=["POST"])
 @login_required
 def run_update_route():
@@ -564,7 +578,7 @@ def run_update_route():
     result = run_update()
 
     if result.get("ok"):
-        flash("Update erfolgreich gestartet. Die WebUI wird neu gestartet.", "success")
+        flash(tr("update_request_accepted", lang), "success")
     else:
         msg = result.get("error") or "Update fehlgeschlagen."
         flash(msg, "error")

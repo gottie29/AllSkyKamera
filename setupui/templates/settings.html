@@ -76,7 +76,7 @@
     <div class="placeholder-grid">
         <div class="placeholder-box">
             <h3>{{ tr('local_version') }}</h3>
-            <p>{{ version_info.local_version }}</p>
+            <p id="update-local-version">{{ version_info.local_version }}</p>
         </div>
 
         <div class="placeholder-box">
@@ -88,9 +88,9 @@
             <h3>{{ tr('status') }}</h3>
             {% if version_info.github_reachable %}
                 {% if version_info.update_available %}
-                    <p class="ok">{{ tr('update_available') }}</p>
+                    <p id="update-version-status" class="ok">{{ tr('update_available') }}</p>
                 {% else %}
-                    <p>{{ tr('update_not_needed') }}</p>
+                    <p id="update-version-status">{{ tr('update_not_needed') }}</p>
                 {% endif %}
             {% else %}
                 <p class="warn">{{ tr('github_version_not_loaded') }}</p>
@@ -111,13 +111,255 @@
     </div>
 
     <div style="margin-top: 18px; display:flex; gap:12px; flex-wrap:wrap;">
-        <a class="mini-btn" href="/check-update">{{ tr('check_update') }}</a>
+        <a id="update-check" class="mini-btn" href="/check-update">{{ tr('check_update') }}</a>
 
         {% if version_info.update_available %}
-        <form method="post" action="/run-update" style="margin:0;">
-            <button class="mini-btn" type="submit">{{ tr('update_now') }}</button>
+        <form id="update-form" method="post" action="/run-update" style="margin:0;">
+            <button id="update-submit" class="mini-btn" type="submit" disabled>{{ tr('update_now') }}</button>
         </form>
         {% endif %}
     </div>
+
+    <div class="placeholder-box"
+         style="margin-top:18px;"
+         aria-live="polite">
+
+        <p id="update-phase" class="muted">
+            {{ tr('update_phase_idle') }}
+        </p>
+
+        <progress id="update-activity"
+                  style="width:100%;"
+                  hidden></progress>
+
+        <ul id="update-steps"
+            style="line-height:1.8;"></ul>
+
+        <p id="update-details"
+           style="overflow-wrap:anywhere;"></p>
+
+    </div>
+
+<script>
+(function () {
+
+    const translations = {
+        "update_request_accepted": {{ tr('update_request_accepted') | tojson }},
+        "update_phase_idle": {{ tr('update_phase_idle') | tojson }},
+        "update_phase_queued": {{ tr('update_phase_queued') | tojson }},
+        "update_phase_running": {{ tr('update_phase_running') | tojson }},
+        "update_phase_preparing": {{ tr('update_phase_preparing') | tojson }},
+        "update_phase_backup": {{ tr('update_phase_backup') | tojson }},
+        "update_phase_backing_up": {{ tr('update_phase_backing_up') | tojson }},
+        "update_phase_installing": {{ tr('update_phase_installing') | tojson }},
+        "update_phase_migrating": {{ tr('update_phase_migrating') | tojson }},
+        "update_phase_service_check": {{ tr('update_phase_service_check') | tojson }},
+        "update_phase_finalizing": {{ tr('update_phase_finalizing') | tojson }},
+        "update_phase_success": {{ tr('update_phase_success') | tojson }},
+        "update_phase_warning": {{ tr('update_phase_warning') | tojson }},
+        "update_phase_failed": {{ tr('update_phase_failed') | tojson }},
+        "update_phase_rolled_back": {{ tr('update_phase_rolled_back') | tojson }},
+        "update_phase_recovery": {{ tr('update_phase_recovery') | tojson }},
+        "update_phase_unknown": {{ tr('update_phase_unknown') | tojson }},
+        "update_phase_legacy_completed": {{ tr('update_phase_legacy_completed') | tojson }},
+        "update_phase_reconnect": {{ tr('update_phase_reconnect') | tojson }},
+        "update_step_backup_verified": {{ tr('update_step_backup_verified') | tojson }},
+        "update_step_software_installed": {{ tr('update_step_software_installed') | tojson }},
+        "update_step_migration_completed": {{ tr('update_step_migration_completed') | tojson }},
+        "update_step_git_synchronized": {{ tr('update_step_git_synchronized') | tojson }},
+        "update_step_setupui_healthcheck_passed": {{ tr('update_step_setupui_healthcheck_passed') | tojson }},
+        "update_runtime_ok": {{ tr('update_runtime_ok') | tojson }},
+        "update_runtime_failed": {{ tr('update_runtime_failed') | tojson }},
+        "update_config_ok": {{ tr('update_config_ok') | tojson }},
+        "update_config_failed": {{ tr('update_config_failed') | tojson }},
+        "update_available": {{ tr('update_available') | tojson }},
+        "update_not_needed": {{ tr('update_not_needed') | tojson }}
+    };
+
+    const phase = document.getElementById("update-phase");
+    const steps = document.getElementById("update-steps");
+    const details = document.getElementById("update-details");
+    const activity = document.getElementById("update-activity");
+    const button = document.getElementById("update-submit");
+    const form = document.getElementById("update-form");
+    const check = document.getElementById("update-check");
+
+    const localVersion = document.getElementById(
+        "update-local-version"
+    );
+
+    const versionStatus = document.getElementById(
+        "update-version-status"
+    );
+
+    const githubVersion = {{ version_info.github_version | tojson }};
+
+    let locked = true;
+    let submitting = false;
+
+    function text(key) {
+
+        return translations[key] || key;
+    }
+
+    function lock(value) {
+
+        locked = value;
+
+        if (button) button.disabled = value;
+
+        if (check) {
+
+            check.style.pointerEvents = value ? "none" : "";
+            check.style.opacity = value ? "0.5" : "";
+            check.setAttribute("aria-disabled", String(value));
+            check.tabIndex = value ? -1 : 0;
+        }
+    }
+
+    if (check) {
+
+        check.addEventListener("click", function (event) {
+
+            if (locked) event.preventDefault();
+        });
+    }
+
+    if (form) {
+
+        form.addEventListener("submit", function (event) {
+
+            if (locked) {
+
+                event.preventDefault();
+                return;
+            }
+
+            submitting = true;
+
+            lock(true);
+
+            phase.textContent = text("update_phase_queued");
+            activity.hidden = false;
+        });
+    }
+
+    function render(data) {
+
+        const busy = Boolean(data.busy);
+        const key = "update_phase_" + data.phase;
+
+        phase.textContent = translations[key]
+            || text("update_phase_running");
+
+        phase.className = (
+            data.phase === "success" ? "ok"
+            : ["failed", "warning", "recovery",
+               "rolled_back", "unknown"].includes(data.phase)
+                ? "warn"
+                : "muted"
+        );
+
+        activity.hidden = !busy;
+
+        lock(busy || Boolean(data.blocked));
+
+        steps.replaceChildren();
+
+        for (const step of (data.steps || [])) {
+
+            const label = translations["update_step_" + step];
+
+            if (!label) continue;
+
+            const item = document.createElement("li");
+
+            item.textContent = "✓ " + label;
+            item.className = "ok";
+
+            steps.appendChild(item);
+        }
+
+        const messages = [];
+
+        if (data.runtime_refresh === "updated"
+            || data.runtime_refresh === "already_current") {
+
+            messages.push(text("update_runtime_ok"));
+
+        } else if (data.runtime_refresh === "failed") {
+
+            messages.push(text("update_runtime_failed"));
+        }
+
+        if (data.configuration_uploaded === true) {
+
+            messages.push(text("update_config_ok"));
+
+        } else if (data.configuration_uploaded === false) {
+
+            messages.push(text("update_config_failed"));
+        }
+
+        if (data.error) messages.push(String(data.error));
+
+        details.textContent = messages.join(" · ");
+
+        if (data.local_version) {
+
+            localVersion.textContent = data.local_version;
+        }
+
+        const current = (
+            data.local_version
+            && data.local_version === githubVersion
+        );
+
+        if (versionStatus && current) {
+
+            versionStatus.textContent = text("update_not_needed");
+            versionStatus.className = "";
+        }
+
+        if (form) form.hidden = Boolean(current && !busy);
+    }
+
+    async function poll() {
+
+        if (submitting) return;
+
+        try {
+
+            const response = await fetch(
+                {{ url_for('update_progress_route') | tojson }},
+                {cache: "no-store", credentials: "same-origin"}
+            );
+
+            if (response.redirected) {
+
+                window.location.reload();
+                return;
+            }
+
+            if (!response.ok) throw new Error("status");
+
+            render(await response.json());
+
+        } catch (error) {
+
+            lock(true);
+
+            phase.textContent = text("update_phase_reconnect");
+            activity.hidden = false;
+        }
+
+        window.setTimeout(poll, 2000);
+    }
+
+    poll();
+
+})();
+</script>
+
 </div>
 {% endblock %}

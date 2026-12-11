@@ -145,6 +145,11 @@ def run_update() -> Dict[str, Any]:
             result["error"] = "Update already running."
             return result
 
+        if (state / "maintenance.pending").exists():
+
+            result["error"] = "Recovery required."
+            return result
+
         request = state / "update.request"
 
         if request.exists():
@@ -180,6 +185,12 @@ def run_update() -> Dict[str, Any]:
 
             return result
 
+        # Do not display the result of an older request.
+
+        (state / "update-result.json").unlink(
+            missing_ok=True
+        )
+
         request_fd = os.open(
             str(request),
             os.O_WRONLY | os.O_CREAT
@@ -207,3 +218,174 @@ def run_update() -> Dict[str, Any]:
 
         if fd is not None:
             os.close(fd)
+
+
+def get_update_progress():
+
+    import fcntl
+    import json
+    from pathlib import Path
+
+    state = (
+        Path.home()
+        / ".local/state/allskykamera/updater"
+    )
+
+    result = {
+        "phase": "idle",
+        "busy": False,
+        "blocked": False,
+        "steps": [],
+        "error": None,
+        "runtime_refresh": None,
+        "configuration_uploaded": None,
+        "local_version": read_text_file(
+            LOCAL_VERSION_PATH
+        )
+    }
+
+    def read_json(name):
+
+        try:
+
+            path = state / name
+
+            if path.is_symlink():
+                return {}
+
+            if path.stat().st_size > 1024 * 1024:
+                return {}
+
+            value = json.loads(path.read_text())
+
+            return value if isinstance(value, dict) else {}
+
+        except Exception:
+
+            return {}
+
+    if not state.is_dir():
+        return result
+
+    running = False
+
+    fd = None
+
+    try:
+
+        fd = os.open(
+            str(state / "request.lock"),
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+            0o600
+        )
+
+        try:
+
+            fcntl.flock(
+                fd,
+                fcntl.LOCK_EX | fcntl.LOCK_NB
+            )
+
+        except BlockingIOError:
+
+            running = True
+
+    except Exception:
+
+        result["phase"] = "unknown"
+        result["blocked"] = True
+
+        return result
+
+    finally:
+
+        if fd is not None:
+            os.close(fd)
+
+    journal = read_json("transaction.json")
+    outcome = read_json("update-result.json")
+
+    phase = journal.get("status", "")
+    pending = (state / "update.request").exists()
+    maintenance = (state / "maintenance.pending").exists()
+
+    result["steps"] = journal.get("steps", [])
+
+    if pending:
+
+        result["phase"] = "queued"
+        result["busy"] = True
+        result["steps"] = []
+
+    elif running:
+
+        result["busy"] = True
+
+        if phase in ("committed", "rolled_back"):
+
+            result["phase"] = (
+                "finalizing" if maintenance is False
+                else "running"
+            )
+
+        else:
+
+            result["phase"] = phase or "running"
+
+    elif maintenance:
+
+        result["phase"] = "recovery"
+        result["blocked"] = True
+
+    elif outcome:
+
+        result["error"] = outcome.get("error")
+        result["runtime_refresh"] = outcome.get(
+            "runtime_refresh"
+        )
+
+        result["configuration_uploaded"] = outcome.get(
+            "configuration_uploaded"
+        )
+
+        if (
+            outcome.get("status") == "committed"
+            and outcome.get("returncode") == 0
+        ):
+
+            result["phase"] = (
+                "success"
+                if (
+                    result["configuration_uploaded"] is True
+                    and result["runtime_refresh"] in (
+                        "updated", "already_current"
+                    )
+                )
+                else "warning"
+            )
+
+        elif outcome.get("status") == "rolled_back":
+
+            result["phase"] = "rolled_back"
+
+        else:
+
+            result["phase"] = "failed"
+
+    elif phase == "committed":
+
+        # Legacy worker: the library transaction is known,
+        # but the final runtime/upload result is not recorded.
+
+        result["phase"] = "legacy_completed"
+
+    elif phase == "rolled_back":
+
+        result["phase"] = "rolled_back"
+
+    elif phase and phase != "never_run":
+
+        result["phase"] = "unknown"
+        result["blocked"] = True
+
+    return result
